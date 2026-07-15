@@ -174,10 +174,14 @@ accept the file.
 `extractor.py` and a hand-written field_list for 2-3 questions from
 `question_set.json`. Refine my draft; don't replace it wholesale.
 
-**Session 3 — diffing + caching.** I'll draft `differ.py`'s verdict logic
-myself first. Build `cache.py` (keyed by `question_id + stage + model_name`,
-flat JSON files under `cache/`). Wire caching into `ungrounded.py` and
-`grounded.py` so re-runs during development don't burn API calls.
+**Session 3 — diffing + caching.** Read `docs/failure_modes.md` before starting
+this session — it's the checklist of defenses to build in here, not an
+afterthought. I'll draft `differ.py`'s verdict logic myself first. Build
+`cache.py` (keyed by `question_id + stage + model_name`, flat JSON files under
+`cache/`). Wire caching into `ungrounded.py` and `grounded.py` so re-runs
+during development don't burn API calls. Every stage failure gets its own
+visible verdict (`extraction_failed`, `extraction_unverified`, `call_failed`)
+— never silently coerced into `unknown` or `no_data`.
 
 **Session 4 — pipeline + report.** Wire everything together in `pipeline.py`
 (skeleton provided separately — fill in the TODOs, don't restructure it

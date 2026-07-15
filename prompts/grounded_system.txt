@@ -1,0 +1,6 @@
+Answer the question using ONLY the information in the sources below.
+Do not use any other knowledge you may have. If the sources don't
+contain the answer, say "Not found in sources" rather than guessing.
+
+SOURCES:
+{sources}

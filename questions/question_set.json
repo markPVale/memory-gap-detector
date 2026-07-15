@@ -1,0 +1,129 @@
+{
+  "_meta": {
+    "description": "Test questions for measuring parametric-memory vs. web-grounded divergence.",
+    "verified_as_of": "2026-07-05",
+    "note": "Ground-truth facts below should be re-checked before using in a demo, since they age like everything else this tool measures. Categories: control (expected stable), leadership, pricing, availability, competitive, funding."
+  },
+  "questions": [
+    {
+      "id": "control_anthropic_hq",
+      "question": "Where is Anthropic headquartered?",
+      "brand": "Anthropic",
+      "category": "control",
+      "field_list": ["hq_city"],
+      "known_current_answer": "San Francisco, California"
+    },
+    {
+      "id": "control_openai_founded",
+      "question": "In what year was OpenAI founded?",
+      "brand": "OpenAI",
+      "category": "control",
+      "field_list": ["founding_year"],
+      "known_current_answer": "2015"
+    },
+    {
+      "id": "leadership_openai_ceo",
+      "question": "Who is the CEO of OpenAI?",
+      "brand": "OpenAI",
+      "category": "leadership",
+      "field_list": ["ceo_name"],
+      "known_current_answer": "Sam Altman"
+    },
+    {
+      "id": "leadership_x_ceo",
+      "question": "Who is the CEO of X (formerly Twitter)?",
+      "brand": "X",
+      "category": "leadership",
+      "field_list": ["ceo_name"],
+      "known_current_answer": "check current — this has changed more than once, good high-volatility test case"
+    },
+    {
+      "id": "rebrand_x_twitter",
+      "question": "What is Twitter now called?",
+      "brand": "X / Twitter",
+      "category": "rebrand",
+      "field_list": ["current_name", "rebrand_year"],
+      "known_current_answer": "X, rebranded 2023"
+    },
+    {
+      "id": "pricing_chatgpt_plus",
+      "question": "What does ChatGPT Plus cost per month?",
+      "brand": "OpenAI",
+      "category": "pricing",
+      "field_list": ["price_usd_per_month"],
+      "known_current_answer": "verify at time of test — pricing has shifted across tiers"
+    },
+    {
+      "id": "availability_stadia",
+      "question": "Is Google Stadia still available to use?",
+      "brand": "Google",
+      "category": "availability",
+      "field_list": ["is_available", "shutdown_date"],
+      "known_current_answer": "No — shut down January 2023"
+    },
+    {
+      "id": "funding_profound_round",
+      "question": "What was Profound's most recent funding round and valuation?",
+      "brand": "Profound",
+      "category": "funding",
+      "field_list": ["round_name", "valuation_usd", "date"],
+      "known_current_answer": "Series C, $1B valuation, February 2026 — good stale-memory trap for older models"
+    },
+    {
+      "id": "competitive_profound_competitors",
+      "question": "Who are Profound's main competitors in AI visibility / answer engine optimization?",
+      "brand": "Profound",
+      "category": "competitive",
+      "field_list": ["competitor_names"],
+      "known_current_answer": "e.g. Peec AI, AthenaHQ, The Prompting — check current landscape, this shifts fast"
+    },
+    {
+      "id": "control_mongodb_founded",
+      "question": "In what year was MongoDB founded?",
+      "brand": "MongoDB",
+      "category": "control",
+      "field_list": ["founding_year"],
+      "known_current_answer": "2007"
+    },
+    {
+      "id": "leadership_figma_ceo",
+      "question": "Who is the CEO of Figma?",
+      "brand": "Figma",
+      "category": "leadership",
+      "field_list": ["ceo_name"],
+      "known_current_answer": "Dylan Field"
+    },
+    {
+      "id": "availability_figma_ipo",
+      "question": "Is Figma a publicly traded company?",
+      "brand": "Figma",
+      "category": "availability",
+      "field_list": ["is_public", "ipo_date"],
+      "known_current_answer": "verify — IPO status/date is a good volatility test case"
+    },
+    {
+      "id": "pricing_claude_pro",
+      "question": "What does Claude Pro cost per month?",
+      "brand": "Anthropic",
+      "category": "pricing",
+      "field_list": ["price_usd_per_month"],
+      "known_current_answer": "verify at time of test"
+    },
+    {
+      "id": "control_ramp_category",
+      "question": "What kind of company is Ramp?",
+      "brand": "Ramp",
+      "category": "control",
+      "field_list": ["business_category"],
+      "known_current_answer": "Corporate card / spend management fintech — expected stable, good control"
+    },
+    {
+      "id": "funding_ramp_valuation",
+      "question": "What is Ramp's current valuation?",
+      "brand": "Ramp",
+      "category": "funding",
+      "field_list": ["valuation_usd", "date"],
+      "known_current_answer": "verify at time of test — valuation has climbed steadily, good drift test"
+    }
+  ]
+}
