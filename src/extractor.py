@@ -72,6 +72,7 @@ def extract_fields(question: dict, answer_text: str, source: str) -> dict:
     return {
         "question_id": question["id"],
         "source": source,
+        "field_names": question["field_list"],
         "fields": extracted["fields"],
     }
 
@@ -84,6 +85,7 @@ def _extraction_failed(
     return {
         "question_id": question["id"],
         "source": source,
+        "field_names": question["field_list"],
         "fields": [],
         "extraction_status": "extraction_failed",
         "raw_output": raw_output,
