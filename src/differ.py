@@ -35,10 +35,12 @@ def diff_fields(ungrounded: dict, grounded: dict) -> list[dict]:
             fields become visible errors instead of being treated as unknown.
     TODO 3: implemented — each valid pair is compared using the documented
             unknown/gap/conflict/match rules.
-    TODO 4: decide how "extraction_unverified" on one or both sides affects
-            the verdict — do you still compare the values, but flag the
-            verdict as less trustworthy? Or refuse to call it a real
-            match/conflict at all?
+    TODO 4: implemented — a field with extraction_status "extraction_unverified"
+            on either side never reaches _compare_values. A quote that failed
+            verification means the value itself isn't trustworthy, so a
+            same-looking value could be a coincidence and a differing one
+            could be a hallucination either way. Both get the same visible
+            error instead of a confident-looking match/gap/conflict.
     """
     failed_sources = [
         result["source"]
@@ -166,6 +168,29 @@ def _pair_fields(
             )
             continue
 
+        unverified_sources = []
+        if ungrounded_field.get("extraction_status") == "extraction_unverified":
+            unverified_sources.append("ungrounded")
+        if grounded_field.get("extraction_status") == "extraction_unverified":
+            unverified_sources.append("grounded")
+
+        if unverified_sources:
+            # A quote that failed verification means the value can't be
+            # trusted on that side. Don't let it reach _compare_values, where
+            # it could produce a confident-looking match/gap/conflict built
+            # on a possibly-hallucinated value.
+            field_diffs.append(
+                {
+                    "field": field_name,
+                    "ungrounded_value": _field_value(ungrounded, field_name),
+                    "grounded_value": _field_value(grounded, field_name),
+                    "verdict": "error",
+                    "error_type": "extraction_unverified",
+                    "error_sources": unverified_sources,
+                }
+            )
+            continue
+
         paired_fields.append((field_name, ungrounded_field, grounded_field))
 
     return paired_fields, field_diffs
@@ -202,5 +227,26 @@ def overall_verdict(field_diffs: list[dict]) -> str:
     no_data > match — i.e. if ANY field conflicts, the question's overall
     verdict is "memory_conflict", even if other fields matched.
 
-    TODO 5: implement the priority rollup
+    TODO 5: implemented — the highest-priority field verdict becomes the
+            question's overall verdict.
     """
+    priority = {
+        "match": 0,
+        "no_data": 1,
+        "error": 2,
+        "memory_gap": 3,
+        "memory_conflict": 4,
+    }
+
+    if not field_diffs:
+        return "error"
+
+    worst_verdict = "match"
+
+    for field_diff in field_diffs:
+        verdict = field_diff["verdict"]
+
+        if priority[verdict] > priority[worst_verdict]:
+            worst_verdict = verdict
+
+    return worst_verdict
