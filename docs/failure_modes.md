@@ -77,7 +77,7 @@ extraction and diffing, not just to hardware.
 
 ## 6. Silent failure (the meta-category — most important)
 
-The most dangerous outcome isn't any single bug above — it's the pipeline
+The most dangerous outcome isn't any single bug above, it's the pipeline
 completing successfully and producing a clean, presentable report that quietly
 contains garbage. A crash is obvious. A wrong number in an authoritative-
 looking table is what actually damages credibility if someone examines it

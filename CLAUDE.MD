@@ -45,6 +45,7 @@ memory-gap-detector/
 │   └── extractor_system.txt
 ├── src/
 │   ├── llm_client.py            # thin wrapper around the LLM API
+│   ├── search_client.py          # thin wrapper around the web search API
 │   ├── ungrounded.py            # runs the "answer from memory only" call
 │   ├── grounded.py               # runs web search + "answer from sources only"
 │   ├── extractor.py              # structured-fact extraction (build 2nd)
