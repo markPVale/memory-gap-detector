@@ -21,7 +21,6 @@ from src.grounded import get_grounded_answer
 
 # from src.extractor import extract_fields
 # from src.differ import diff_fields, overall_verdict
-# from src.cache import cached
 
 QUESTIONS_PATH = Path("questions/question_set.json")
 OUTPUT_PATH = Path("output/results.json")
@@ -43,23 +42,28 @@ def run_single_question(question: dict, model_name: str) -> dict:
     """Run one question through the full pipeline and return a DiffResult.
 
     Steps (fill in as each session's module becomes available):
-        1. ungrounded_text = get_ungrounded_answer(question["question"], model_name)
-        2. grounded_text, sources = get_grounded_answer(question["question"], model_name)
+        1. ungrounded_text = get_ungrounded_answer(question["id"], question["question"], model_name)
+        2. grounded_text, sources = get_grounded_answer(question["id"], question["question"], model_name)
         3. ungrounded_fields = extract_fields(question, ungrounded_text, source="ungrounded")
         4. grounded_fields = extract_fields(question, grounded_text, source="grounded")
         5. field_diffs = diff_fields(ungrounded_fields, grounded_fields)
         6. verdict = overall_verdict(field_diffs)
 
-    Wrap steps 1-4 in the cache decorator/helper once cache.py exists (Session 3),
-    keyed on (question["id"], stage_name, model_name), so repeated runs while
-    iterating on differ.py don't re-spend API calls on stages 1-2.
+    Steps 1-2 already cache themselves internally (get_ungrounded_answer/
+    get_grounded_answer check cache/ before calling out), keyed on
+    (question["id"], stage_name, model_name), so repeated runs while
+    iterating on differ.py don't re-spend API calls on those two stages.
+    Extraction (steps 3-4) isn't cached yet — deliberately out of scope
+    for Session 3, see status.md.
 
     TODO(session 1): implement steps 1-2 only, print raw text, return early.
     TODO(session 2): implement steps 3-4 once extractor.py exists.
-    TODO(session 3): implement steps 5-6 once differ.py exists; add caching.
+    TODO(session 3): implement steps 5-6 once differ.py exists.
     """
-    ungrounded_text = get_ungrounded_answer(question["question"], model_name)
-    grounded_text, grounded_sources = get_grounded_answer(question["question"], model_name)
+    ungrounded_text = get_ungrounded_answer(question["id"], question["question"], model_name)
+    grounded_text, grounded_sources = get_grounded_answer(
+        question["id"], question["question"], model_name
+    )
 
     print(f"  ungrounded: {ungrounded_text}")
     print(f"  grounded:   {grounded_text}")

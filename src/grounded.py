@@ -13,6 +13,7 @@ model's memory rather than to search-vs-synthesis variance.
 
 from pathlib import Path
 
+from src.cache import get_cached, set_cached
 from src.llm_client import get_completion, DEFAULT_MODEL
 from src.search_client import search
 
@@ -33,13 +34,29 @@ def _format_sources(results: list[dict]) -> str:
 
 
 def get_grounded_answer(
-    question_text: str, model_name: str = DEFAULT_MODEL
+    question_id: str, question_text: str, model_name: str = DEFAULT_MODEL
 ) -> tuple[str, list[str]]:
-    """Return (answer_text, source_urls) for question_text, sources only."""
+    """Return (answer_text, source_urls) for question_text, sources only.
+
+    Checks the on-disk cache first; only a real, successful call (search +
+    answer) gets written back, so a failed call is never mistaken for a
+    cached one.
+    """
+    cached = get_cached(question_id, "grounded", model_name)
+    if cached is not None:
+        return cached["answer_text"], cached["source_urls"]
+
     results = search(question_text)
     system_prompt = SYSTEM_PROMPT_TEMPLATE.format(sources=_format_sources(results))
     answer = get_completion(system=system_prompt, user=question_text, model=model_name)
     source_urls = [r["url"] for r in results]
+
+    set_cached(
+        question_id,
+        "grounded",
+        model_name,
+        {"answer_text": answer, "source_urls": source_urls},
+    )
     return answer, source_urls
 
 
@@ -47,7 +64,7 @@ if __name__ == "__main__":
     from src.pipeline import load_questions
 
     question = next(q for q in load_questions() if q["id"] == "control_anthropic_hq")
-    answer, sources = get_grounded_answer(question["question"])
+    answer, sources = get_grounded_answer(question["id"], question["question"])
     print(f"Q: {question['question']}\n\nGrounded answer:\n{answer}\n\nSources:")
     for url in sources:
         print(f"  {url}")
