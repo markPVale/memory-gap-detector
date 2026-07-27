@@ -134,11 +134,14 @@ This is a deliberate scope line, not an oversight. Approximate/fuzzy
 matching (edit distance, synonym lists, LLM-as-judge) is a genuinely
 open-ended problem, and a half-built version of it would introduce its own
 unaudited judgment calls on top of the ones the pipeline already makes.
-Rather than do that, the comparison stays dead simple. The extraction
-results retain both raw values and supporting quotes. The Session 4 report
-should expose that evidence so a reviewer can distinguish a substantive
-conflict from a formatting difference, instead of trusting a verdict that
-silently resolved the ambiguity on its own.
+Rather than do that, the comparison stays dead simple, and evidence is
+split across two deliberately different outputs: `output/report.md` is a
+compact skim table (values, plus a hedge marker — see below), while
+`output/results.json` keeps the full `ExtractedFields` for both sides,
+quotes included, for every question. A reviewer who wants to check whether
+a `memory_conflict` is substantive or just a formatting difference goes to
+`results.json` for that field's quote; `report.md` isn't trying to be the
+audit trail itself, just the thing you scan first to know where to look.
 
 One related case "match" does *not* protect against: if both sides extract
 a hedged, vague answer (e.g. "a well-known American AI company"), they

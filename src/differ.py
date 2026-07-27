@@ -89,6 +89,12 @@ def diff_fields(ungrounded: dict, grounded: dict) -> list[dict]:
                 "field": field_name,
                 "ungrounded_value": ungrounded_value,
                 "grounded_value": grounded_value,
+                # Carried through (not used in _compare_values) so a report
+                # can tell a "match" apart from a "hedged match" — see
+                # failure_modes.md: a match is meaningless if either side
+                # never actually committed to the value.
+                "ungrounded_confidence": ungrounded_field.get("confidence"),
+                "grounded_confidence": grounded_field.get("confidence"),
                 "verdict": _compare_values(ungrounded_value, grounded_value),
             }
         )
@@ -187,6 +193,36 @@ def _pair_fields(
                     "verdict": "error",
                     "error_type": "extraction_unverified",
                     "error_sources": unverified_sources,
+                }
+            )
+            continue
+
+        malformed_sources = []
+        if not isinstance(ungrounded_field.get("value"), str):
+            malformed_sources.append("ungrounded")
+        if not isinstance(grounded_field.get("value"), str):
+            malformed_sources.append("grounded")
+
+        if malformed_sources:
+            # extract_fields() only validates that each field entry is *a
+            # dict* — it doesn't check the dict actually has a "value" key,
+            # or that the value is a string as the documented ExtractedFields
+            # shape requires. Without this check, a missing/non-string value
+            # (None from .get()) reaches _compare_values as a real value:
+            # both sides missing "value" compares None != None -> False ->
+            # "match" (a garbage extraction reported as a confident clean
+            # match); one side missing compares None != "real value" ->
+            # "memory_conflict" (a data-quality problem mislabeled as the
+            # model holding a conflicting belief). Neither is acceptable —
+            # this must be its own visible error, not a substantive verdict.
+            field_diffs.append(
+                {
+                    "field": field_name,
+                    "ungrounded_value": _field_value(ungrounded, field_name),
+                    "grounded_value": _field_value(grounded, field_name),
+                    "verdict": "error",
+                    "error_type": "malformed_field",
+                    "error_sources": malformed_sources,
                 }
             )
             continue

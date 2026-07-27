@@ -7,17 +7,24 @@ field name, value, confidence, and a verbatim quote supporting it.
 """
 
 import json
-from src.llm_client import get_completion  # your plain completion function
+from src.llm_client import get_completion, DEFAULT_MODEL  # your plain completion function
 
 EXTRACTOR_PROMPT_PATH = "prompts/extractor_system.txt"
 
 
-def extract_fields(question: dict, answer_text: str, source: str) -> dict:
+def extract_fields(
+    question: dict, answer_text: str, source: str, model_name: str = DEFAULT_MODEL
+) -> dict:
     """
     Args:
         question: one entry from question_set.json (has "question" and "field_list")
         answer_text: the raw ungrounded or grounded answer to extract from
         source: "ungrounded" or "grounded" — gets stamped onto the result
+        model_name: the model to extract with. Callers should pass the same
+            model_name used for the ungrounded/grounded answer calls — this
+            project runs one model per run (see CLAUDE.md scope), and
+            defaulting silently to DEFAULT_MODEL here would extract with a
+            different model than the one actually being measured.
 
     Returns an ExtractedFields dict:
         {"question_id": ..., "source": ..., "fields": [ {field, value, confidence, quote}, ... ]}
@@ -36,6 +43,7 @@ def extract_fields(question: dict, answer_text: str, source: str) -> dict:
     raw_response = get_completion(
         system=system_prompt,
         user=user_prompt,
+        model=model_name,
     )
 
     # 3. A malformed extractor response is a pipeline failure, not an
