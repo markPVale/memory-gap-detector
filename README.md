@@ -1,0 +1,182 @@
+# Memory Gap Detector
+
+## Why This Matters
+
+A model's parametric memory is a sensor — one that can silently return a
+stale, confident-sounding reading instead of flagging that it might be
+wrong. Ask an LLM who a company's CEO is, or what a product costs, and it
+will answer fluently whether or not its training data is still current. It
+doesn't hedge unless prompted to, and even when it does, the surface
+confidence of the answer rarely signals how stale the underlying belief
+actually is.
+
+That's the same failure mode a physical sensor has when it keeps reporting
+its last known value instead of failing loudly. The fix is the same
+discipline in both cases: never trust a single reading at face value — get
+a second, independently-sourced reading, and treat any disagreement between
+them as a signal worth investigating rather than something to average away
+or paper over.
+
+This tool applies that discipline to an LLM's own memory. For a set of
+questions about facts that change over time (leadership, pricing, funding,
+product availability), it asks the model twice — once from memory alone,
+once constrained to current web sources — and diffs the two answers,
+field by field. A disagreement isn't just "the model was wrong"; it's
+measured, classified, and traced back to the exact source text on both
+sides.
+
+## What This Is
+
+A small pipeline that measures the gap between an LLM's parametric memory
+(what it "remembers" from training, no search) and a web-grounded answer
+(the same question, answered using retrieved current sources). For each
+question, it extracts structured facts from both answers and diffs them,
+classifying every field as a `match`, `memory_gap` (the model didn't know,
+the web does), or `memory_conflict` (the model believes something outdated
+or wrong).
+
+This is a portfolio/interview artifact, not a production tool. Scope is
+deliberately small: 15 hand-picked questions, one run, flat JSON files, no
+database, no UI beyond a markdown report. See "Scope & Limitations" below
+for what's deliberately left out and why.
+
+## How It Works
+
+```
+Question
+  ├─► Ungrounded answer   (memory only, no tools, no search)
+  └─► Grounded answer     (Tavily search → answer constrained to those
+                            sources only, "Not found in sources" if the
+                            sources don't say)
+        │
+        ▼
+  Extract structured fields from BOTH answers
+  (hand-defined field list per question, e.g. ["ceo_name"])
+        │
+        ▼
+  Diff field-by-field → verdict per field → worst-case rollup per question
+```
+
+The grounded answer is deliberately two separate API calls (search, then a
+constrained completion), not one tool-augmented call — see
+`docs/methodology.md` for why that distinction matters to the tool's actual
+claim: a divergence has to be attributable to the model's memory, not to
+synthesis variance between two different call styles.
+
+## Verdicts
+
+Each field gets one of:
+
+- **`match`** — same value, both sides
+- **`hedged_match`** — same value, but the model hedged on at least one
+  side ("I believe...", "as of my last update...") — a clean-looking match
+  that isn't actually meaningful, since neither answer fully committed
+- **`memory_gap`** — the model didn't know; the grounded answer did
+- **`memory_conflict`** — the two answers disagree
+- **`no_data`** — neither side knew
+- **`error`** (several distinct causes: `extraction_failed`,
+  `extraction_unverified`, `missing_field`, `duplicate_field`,
+  `malformed_field`) — something in the pipeline itself broke on this
+  field. Never folded into `no_data`/`match`, and never hidden behind a
+  question's overall verdict even if another field on the same question
+  had a real memory_conflict — see `docs/failure_modes.md`.
+- **`call_failed`** — an entire ungrounded/grounded/extraction call raised
+  (API error, timeout, empty response). One bad question doesn't take
+  down the rest of the run.
+
+## Example Output
+
+From an actual run against the 15-question set:
+
+| Verdict | Count | % of total |
+|---|---|---|
+| Match | 6 | 40% |
+| Hedged Match | 0 | 0% |
+| Memory Gap | 0 | 0% |
+| Memory Conflict | 7 | 47% |
+| No Data | 1 | 7% |
+| Questions With Errors | 1 | 7% |
+
+A couple of the more interesting rows:
+
+```
+Who is the CEO of X (formerly Twitter)?
+  Ungrounded: ceo_name: Linda Yaccarino
+  Grounded:   ceo_name: unknown
+  Verdict:    memory_conflict
+```
+The grounded sources report Yaccarino stepped down and don't name a
+successor. The model answered confidently anyway — a stale reading
+presented with no hedge at all.
+
+```
+What was Profound's most recent funding round and valuation?
+  Ungrounded: round_name: Series A (hedged), valuation_usd: tens of
+              millions (hedged), date: 2024 (hedged)
+  Grounded:   round_name: Series C, valuation_usd: 1000000000,
+              date: 2026-02-24
+  Verdict:    memory_conflict
+```
+Here the model *did* hedge on every field — and was still wrong on all
+three. The hedge signals the model knew its answer might be stale; the
+conflict shows it was.
+
+## Setup
+
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # fill in ANTHROPIC_API_KEY and TAVILY_API_KEY
+python -m src.pipeline
+```
+
+Output: `output/results.json` (full run detail — raw answers, extracted
+fields with quotes, every field diff, auditable back to source text) and
+`output/report.md` (the human-readable summary shown above). Both are
+gitignored, since they're a single run's output, not the deliverable
+itself.
+
+Re-runs during development are cached under `cache/` (also gitignored),
+keyed by question + stage + model, so iterating on the diff/report logic
+doesn't re-spend API calls on already-answered questions.
+
+## Scope & Limitations
+
+Full detail in `docs/methodology.md` and `docs/failure_modes.md`. In brief:
+
+- Single run, no repeats — one observed gap per question, not a stable rate
+- No independent ground truth — the diff compares the two answers to each
+  other, never verifies the grounded answer (or its sources) is itself
+  correct
+- 15 hand-picked, deliberately volatile questions — the "gap rate" this
+  produces describes this specific set, not LLM memory in general
+- No fuzzy/semantic matching — only dates are normalized, so some
+  `memory_conflict` results are genuine wording differences ("San
+  Francisco" vs. "San Francisco, California"), not substantive disagreement
+- No human validation of the extractor's own accuracy beyond the
+  quote-verification check
+- One model, one run — no multi-model comparison in this version
+
+## Repository Structure
+
+```
+questions/question_set.json   the 15 questions + hand-defined field lists
+prompts/                       system prompts for each stage, verbatim
+src/
+  llm_client.py, search_client.py    thin API wrappers
+  ungrounded.py, grounded.py          the two answer-generation stages
+  extractor.py                        structured fact extraction
+  differ.py                           verdict logic
+  cache.py                            on-disk dev cache
+  pipeline.py                         orchestration + report generation
+output/                         results.json + report.md (gitignored)
+docs/
+  methodology.md                design rationale, known limitations
+  failure_modes.md              the failure-mode checklist this pipeline
+                                 was built to defend against
+```
+
+## License
+
+MIT
