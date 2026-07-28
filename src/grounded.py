@@ -35,29 +35,42 @@ def _format_sources(results: list[dict]) -> str:
 
 def get_grounded_answer(
     question_id: str, question_text: str, model_name: str = DEFAULT_MODEL
-) -> tuple[str, list[str]]:
-    """Return (answer_text, source_urls) for question_text, sources only.
+) -> tuple[str, list[dict]]:
+    """Return (answer_text, source_snapshots) for question_text, sources only.
 
     Checks the on-disk cache first; only a real, successful call (search +
     answer) gets written back, so a failed call is never mistaken for a
-    cached one.
+    cached one. Each source snapshot retains the title, URL, and exact
+    content supplied to the grounded model so a result remains auditable
+    even if the webpage later changes.
     """
     cached = get_cached(question_id, "grounded", model_name)
-    if cached is not None:
-        return cached["answer_text"], cached["source_urls"]
+    if cached is not None and _has_source_snapshots(cached.get("sources")):
+        return cached["answer_text"], cached["sources"]
 
     results = search(question_text)
     system_prompt = SYSTEM_PROMPT_TEMPLATE.format(sources=_format_sources(results))
     answer = get_completion(system=system_prompt, user=question_text, model=model_name)
-    source_urls = [r["url"] for r in results]
 
     set_cached(
         question_id,
         "grounded",
         model_name,
-        {"answer_text": answer, "source_urls": source_urls},
+        {"answer_text": answer, "sources": results},
     )
-    return answer, source_urls
+    return answer, results
+
+
+def _has_source_snapshots(sources: object) -> bool:
+    """True only for the new cache shape containing auditable source content."""
+    return (
+        isinstance(sources, list)
+        and all(
+            isinstance(source, dict)
+            and all(isinstance(source.get(key), str) for key in ("title", "url", "content"))
+            for source in sources
+        )
+    )
 
 
 if __name__ == "__main__":
@@ -66,5 +79,5 @@ if __name__ == "__main__":
     question = next(q for q in load_questions() if q["id"] == "control_anthropic_hq")
     answer, sources = get_grounded_answer(question["id"], question["question"])
     print(f"Q: {question['question']}\n\nGrounded answer:\n{answer}\n\nSources:")
-    for url in sources:
-        print(f"  {url}")
+    for source in sources:
+        print(f"  {source['url']}")

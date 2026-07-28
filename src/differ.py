@@ -18,6 +18,12 @@ the happy path:
       doesn't know," not "the pipeline broke"
 """
 
+import re
+
+
+DATE_FIELDS = {"date", "ipo_date", "shutdown_date"}
+PRICE_FIELDS = {"price_usd_per_month", "monthly_month_to_month_price_usd"}
+
 
 def diff_fields(ungrounded: dict, grounded: dict) -> list[dict]:
     """
@@ -84,33 +90,131 @@ def diff_fields(ungrounded: dict, grounded: dict) -> list[dict]:
     for field_name, ungrounded_field, grounded_field in paired_fields:
         ungrounded_value = ungrounded_field.get("value")
         grounded_value = grounded_field.get("value")
-        field_diffs.append(
-            {
-                "field": field_name,
-                "ungrounded_value": ungrounded_value,
-                "grounded_value": grounded_value,
-                # Carried through (not used in _compare_values) so a report
-                # can tell a "match" apart from a "hedged match" — see
-                # failure_modes.md: a match is meaningless if either side
-                # never actually committed to the value.
-                "ungrounded_confidence": ungrounded_field.get("confidence"),
-                "grounded_confidence": grounded_field.get("confidence"),
-                "verdict": _compare_values(ungrounded_value, grounded_value),
-            }
+        verdict = _compare_values(field_name, ungrounded_value, grounded_value)
+        field_diff = {
+            "field": field_name,
+            "ungrounded_value": ungrounded_value,
+            "grounded_value": grounded_value,
+            # Carried through (not used in value comparison) so a report can
+            # tell a "match" apart from a "hedged match".
+            "ungrounded_confidence": ungrounded_field.get("confidence"),
+            "grounded_confidence": grounded_field.get("confidence"),
+            "verdict": verdict,
+        }
+        if ungrounded_value != grounded_value and verdict in ("match", "partial_match"):
+            field_diff["comparison_method"] = _comparison_method(field_name)
+        field_diffs.append(field_diff)
+
+    expected_order = list(
+        dict.fromkeys(
+            ungrounded.get("field_names", [])
+            + grounded.get("field_names", [])
+            + [field_diff["field"] for field_diff in field_diffs]
         )
+    )
+    order_index = {field_name: index for index, field_name in enumerate(expected_order)}
+    field_diffs.sort(key=lambda field_diff: order_index[field_diff["field"]])
 
     return field_diffs
 
 
-def _compare_values(ungrounded_value: object, grounded_value: object) -> str:
-    """Return the substantive diff verdict for one paired field."""
+def _compare_values(
+    field_name: str, ungrounded_value: object, grounded_value: object
+) -> str:
+    """Return the substantive verdict using conservative, field-specific rules."""
     if grounded_value == "unknown" and ungrounded_value == "unknown":
         return "no_data"
     if ungrounded_value == "unknown" and grounded_value != "unknown":
         return "memory_gap"
-    if ungrounded_value != grounded_value:
+    if grounded_value == "unknown":
+        return "grounded_no_data"
+    if ungrounded_value == grounded_value:
+        return "match"
+
+    if field_name in DATE_FIELDS:
+        return _compare_dates(ungrounded_value, grounded_value)
+    if field_name == "hq_city":
+        return _compare_hq_city(ungrounded_value, grounded_value)
+    if field_name in PRICE_FIELDS:
+        return _compare_monthly_price(ungrounded_value, grounded_value)
+    if field_name == "business_category":
+        return _compare_business_category(ungrounded_value, grounded_value)
+
+    return "memory_conflict"
+
+
+def _comparison_method(field_name: str) -> str:
+    """Describe the targeted comparator used when unequal raw values agree."""
+    if field_name in DATE_FIELDS:
+        return "date_precision"
+    if field_name == "hq_city":
+        return "city_component"
+    if field_name in PRICE_FIELDS:
+        return "monthly_price"
+    if field_name == "business_category":
+        return "business_category_alias"
+    return "exact"
+
+
+def _compare_dates(ungrounded_value: object, grounded_value: object) -> str:
+    """Treat compatible YYYY / YYYY-MM / YYYY-MM-DD precision as a partial match."""
+    date_pattern = re.compile(r"^\d{4}(?:-\d{2})?(?:-\d{2})?$")
+    if not isinstance(ungrounded_value, str) or not isinstance(grounded_value, str):
         return "memory_conflict"
-    return "match"
+    if not date_pattern.fullmatch(ungrounded_value) or not date_pattern.fullmatch(
+        grounded_value
+    ):
+        return "memory_conflict"
+
+    shorter, longer = sorted((ungrounded_value, grounded_value), key=len)
+    if longer.startswith(shorter + "-"):
+        return "partial_match"
+    return "memory_conflict"
+
+
+def _compare_hq_city(ungrounded_value: object, grounded_value: object) -> str:
+    """Compare only the city component because the field is explicitly hq_city."""
+    if not isinstance(ungrounded_value, str) or not isinstance(grounded_value, str):
+        return "memory_conflict"
+    ungrounded_city = ungrounded_value.split(",", 1)[0].strip().casefold()
+    grounded_city = grounded_value.split(",", 1)[0].strip().casefold()
+    return "match" if ungrounded_city == grounded_city else "memory_conflict"
+
+
+def _compare_monthly_price(ungrounded_value: object, grounded_value: object) -> str:
+    """Compare the first stated numeric monthly price, ignoring display wording."""
+    if not isinstance(ungrounded_value, str) or not isinstance(grounded_value, str):
+        return "memory_conflict"
+
+    def first_amount(value: str) -> str | None:
+        match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)", value.replace(",", ""))
+        return match.group(1) if match else None
+
+    ungrounded_amount = first_amount(ungrounded_value)
+    grounded_amount = first_amount(grounded_value)
+    if ungrounded_amount is None or grounded_amount is None:
+        return "memory_conflict"
+    return "match" if ungrounded_amount == grounded_amount else "memory_conflict"
+
+
+def _compare_business_category(
+    ungrounded_value: object, grounded_value: object
+) -> str:
+    """Normalize only the demonstrated fintech/financial-technology synonym."""
+    if not isinstance(ungrounded_value, str) or not isinstance(grounded_value, str):
+        return "memory_conflict"
+
+    def category(value: str) -> str | None:
+        normalized = value.casefold().replace("-", " ")
+        if "fintech" in normalized or "financial technology" in normalized:
+            return "fintech"
+        return None
+
+    ungrounded_category = category(ungrounded_value)
+    grounded_category = category(grounded_value)
+    if ungrounded_category is None or grounded_category is None:
+        return "memory_conflict"
+    return "match" if ungrounded_category == grounded_category else "memory_conflict"
 
 
 def _pair_fields(
@@ -260,18 +364,19 @@ def overall_verdict(field_diffs: list[dict]) -> str:
     Roll up a list of field-level verdicts into one verdict for the question.
 
     Priority order (worst case wins): memory_conflict > memory_gap > error >
-    no_data > match — i.e. if ANY field conflicts, the question's overall
-    verdict is "memory_conflict", even if other fields matched.
+    grounded_no_data > no_data > partial_match > match.
 
     TODO 5: implemented — the highest-priority field verdict becomes the
             question's overall verdict.
     """
     priority = {
         "match": 0,
-        "no_data": 1,
-        "error": 2,
-        "memory_gap": 3,
-        "memory_conflict": 4,
+        "partial_match": 1,
+        "no_data": 2,
+        "grounded_no_data": 3,
+        "error": 4,
+        "memory_gap": 5,
+        "memory_conflict": 6,
     }
 
     if not field_diffs:

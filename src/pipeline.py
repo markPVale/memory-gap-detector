@@ -131,6 +131,7 @@ def run_single_question(question: dict, model_name: str) -> dict:
             # never discarded — None only if nothing had succeeded yet.
             "raw_answers": raw_answers or None,
             "extracted_fields": extracted_fields or None,
+            "source_warnings": [],
         }
 
     try:
@@ -169,6 +170,9 @@ def run_single_question(question: dict, model_name: str) -> dict:
 
     field_diffs = diff_fields(ungrounded_extracted, grounded_extracted)
     verdict = overall_verdict(field_diffs)
+    source_warnings = _source_quality_warnings(
+        grounded_text, grounded_sources, field_diffs
+    )
 
     print(f"  ungrounded: {ungrounded_text}")
     print(f"  grounded:   {grounded_text}")
@@ -180,6 +184,7 @@ def run_single_question(question: dict, model_name: str) -> dict:
         "overall_verdict": verdict,
         "raw_answers": raw_answers,
         "extracted_fields": extracted_fields,
+        "source_warnings": source_warnings,
     }
 
 
@@ -223,8 +228,23 @@ def write_results(results: list[dict]) -> None:
         json.dump(payload, f, indent=2)
 
 
-REAL_VERDICTS = ("match", "memory_gap", "memory_conflict", "no_data")
-SUBSTANTIVE_BUCKETS = ("match", "hedged_match", "memory_gap", "memory_conflict", "no_data")
+REAL_VERDICTS = (
+    "match",
+    "partial_match",
+    "memory_gap",
+    "memory_conflict",
+    "grounded_no_data",
+    "no_data",
+)
+SUBSTANTIVE_BUCKETS = (
+    "match",
+    "hedged_match",
+    "partial_match",
+    "memory_gap",
+    "memory_conflict",
+    "grounded_no_data",
+    "no_data",
+)
 
 
 def _has_field_error(result: dict) -> bool:
@@ -277,9 +297,7 @@ def _is_error(result: dict) -> bool:
     non-empty, so diff_fields() never actually returns []), but the code
     path exists and shouldn't be left unguarded.
     """
-    if result["overall_verdict"] in ("call_failed", "error"):
-        return True
-    return _has_field_error(result)
+    return result["overall_verdict"] not in REAL_VERDICTS or _has_field_error(result)
 
 
 def _substantive_bucket(result: dict) -> str | None:
@@ -303,6 +321,36 @@ def _substantive_bucket(result: dict) -> str | None:
     return verdict
 
 
+def _field_report_bucket(field_diff: dict) -> str:
+    """Split a field-level match into meaningful vs. hedged match."""
+    if field_diff.get("verdict") == "match" and (
+        field_diff.get("ungrounded_confidence") == "hedged"
+        or field_diff.get("grounded_confidence") == "hedged"
+    ):
+        return "hedged_match"
+    return field_diff.get("verdict", "error")
+
+
+def _source_quality_warnings(
+    grounded_text: str, grounded_sources: list[dict], field_diffs: list[dict]
+) -> list[str]:
+    """Return conservative warnings for demonstrably insufficient grounding.
+
+    This does not pretend to score relevance automatically. It only flags
+    objective conditions: no retrieved sources, an explicit "Not found in
+    sources" answer, or a field whose grounded extraction was unknown while
+    the ungrounded side asserted a value.
+    """
+    warnings = []
+    if not grounded_sources:
+        warnings.append("no_sources_retrieved")
+    if grounded_text.strip().casefold().startswith("not found in sources"):
+        warnings.append("grounded_answer_not_found")
+    if any(fd.get("verdict") == "grounded_no_data" for fd in field_diffs):
+        warnings.append("grounded_field_missing")
+    return list(dict.fromkeys(warnings))
+
+
 def _escape_cell(text: str) -> str:
     """Make arbitrary LLM-produced text safe inside a markdown table cell."""
     return text.replace("|", "\\|").replace("\n", " ")
@@ -323,6 +371,9 @@ def _format_field_cell(field_diffs: list[dict], value_key: str) -> str:
         display_value = "*(no data)*" if value is None else _escape_cell(str(value))
         if field_diff.get(confidence_key) == "hedged":
             display_value += " *(hedged)*"
+        if value_key == "grounded_value" and field_diff.get("comparison_method"):
+            method = field_diff["comparison_method"].replace("_", " ")
+            display_value += f" *(compared by {method})*"
         lines.append(f"{_escape_cell(field_diff['field'])}: {display_value}")
     return "<br>".join(lines)
 
@@ -359,12 +410,42 @@ def _build_summary_section(results: list[dict]) -> str:
         "call_failed (a raised API/search exception, no substantive verdict "
         "at all) and any question with at least one field-level `error` "
         "verdict, even if overall_verdict itself looks like a clean "
-        "memory_conflict/memory_gap. See `output/results.json` for detail. "
+        "memory_conflict/memory_gap. `Grounded No Data` means the memory side "
+        "asserted a value but the retrieved sources did not provide one; it "
+        "is deliberately not called a conflict. `Partial Match` means two "
+        "compatible date values differed only in precision. See "
+        "`output/results.json` for detail. "
         "Hedged Match: every field matched, but the extractor marked at "
         "least one side's confidence \"hedged\" (e.g. \"I believe...\") — the "
         "model didn't actually commit to the value, so it's excluded from "
         "the meaningful Match count.*"
     )
+    return "\n".join(lines)
+
+
+def _build_field_breakdown(results: list[dict]) -> str:
+    """Report field-level totals so question rollup does not hide partial results."""
+    field_diffs = [
+        field_diff
+        for result in results
+        for field_diff in (result.get("field_diffs") or [])
+    ]
+    counts = Counter(_field_report_bucket(field_diff) for field_diff in field_diffs)
+    buckets = SUBSTANTIVE_BUCKETS + ("error",)
+    total = len(field_diffs)
+
+    lines = [
+        "## Field-Level Breakdown",
+        "",
+        f"Total fields: {total}",
+        "",
+        "| Field Verdict | Count | % of fields |",
+        "|---|---|---|",
+    ]
+    for bucket in buckets:
+        count = counts.get(bucket, 0)
+        pct = (count / total * 100) if total else 0.0
+        lines.append(f"| {bucket.replace('_', ' ').title()} | {count} | {pct:.0f}% |")
     return "\n".join(lines)
 
 
@@ -374,8 +455,8 @@ def _build_category_breakdown(results: list[dict]) -> str:
     lines = [
         "## By Category",
         "",
-        "| Category | Match | Hedged Match | Memory Gap | Memory Conflict | No Data | Errors | Total |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Category | Match | Hedged Match | Partial Match | Memory Gap | Memory Conflict | Grounded No Data | No Data | Errors | Total |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for category in categories:
         rows = [r for r in results if r["category"] == category]
@@ -395,8 +476,8 @@ def _build_results_table(results: list[dict]) -> str:
     lines = [
         "## Results",
         "",
-        "| Question | Category | Ungrounded | Grounded | Verdict |",
-        "|---|---|---|---|---|",
+        "| Question | Category | Ungrounded | Grounded | Verdict | Source Warnings |",
+        "|---|---|---|---|---|---|",
     ]
     for r in results:
         ungrounded_cell = _format_field_cell(r["field_diffs"], "ungrounded_value")
@@ -407,10 +488,16 @@ def _build_results_table(results: list[dict]) -> str:
         # error) — call_failed/error already say it plainly, so only flag
         # the ones that would otherwise look like a clean substantive verdict.
         if r["overall_verdict"] in REAL_VERDICTS and _has_field_error(r):
-            verdict_cell += " *(also has a field error — see By Category)*"
+            verdict_cell += " *(also has a field error — see results.json)*"
+        warnings = r.get("source_warnings") or []
+        warning_cell = (
+            "<br>".join(_escape_cell(warning.replace("_", " ")) for warning in warnings)
+            if warnings
+            else "—"
+        )
         lines.append(
             f"| {_escape_cell(r['question_text'])} | {r['category']} | "
-            f"{ungrounded_cell} | {grounded_cell} | {verdict_cell} |"
+            f"{ungrounded_cell} | {grounded_cell} | {verdict_cell} | {warning_cell} |"
         )
     return "\n".join(lines)
 
@@ -429,6 +516,7 @@ def write_report(results: list[dict]) -> None:
     sections = [
         "# Memory Gap Detector — Report",
         _build_summary_section(results),
+        _build_field_breakdown(results),
         _build_category_breakdown(results),
         _build_results_table(results),
     ]

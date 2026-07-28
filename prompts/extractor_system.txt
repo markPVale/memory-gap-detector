@@ -6,6 +6,10 @@ Rules:
   from outside knowledge.
 - For each field, return: the value, a confidence label, and a short
   verbatim quote from the answer that supports it.
+- The quote must be one exact, contiguous substring of the answer. Never
+  combine separate passages, insert ellipses, remove citation markers, or
+  paraphrase. If no single verbatim substring supports the value, use value
+  "unknown" and an empty quote.
 - Confidence labels:
   - "stated" — answer directly and clearly gives this value
   - "hedged" — answer gives a value but with uncertainty language

@@ -50,7 +50,7 @@
       "question": "What does ChatGPT Plus cost per month?",
       "brand": "OpenAI",
       "category": "pricing",
-      "field_list": ["price_usd_per_month"],
+      "field_list": ["monthly_month_to_month_price_usd"],
       "known_current_answer": "verify at time of test — pricing has shifted across tiers"
     },
     {
@@ -106,7 +106,7 @@
       "question": "What does Claude Pro cost per month?",
       "brand": "Anthropic",
       "category": "pricing",
-      "field_list": ["price_usd_per_month"],
+      "field_list": ["monthly_month_to_month_price_usd"],
       "known_current_answer": "verify at time of test"
     },
     {

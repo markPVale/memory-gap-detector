@@ -72,7 +72,8 @@ Question = {
 
 RawAnswers = {
     "question_id": str, "ungrounded_text": str, "grounded_text": str,
-    "grounded_sources": list[str], "timestamp": str, "model_name": str,
+    "grounded_sources": list[{"title": str, "url": str, "content": str}],
+    "timestamp": str, "model_name": str,
 }
 
 ExtractedFields = {
@@ -86,7 +87,8 @@ DiffResult = {
     "question_id": str, "brand": str, "category": str,
     "field_diffs": [
         {"field": str, "ungrounded_value": str, "grounded_value": str,
-         "verdict": "match" | "memory_gap" | "memory_conflict" | "no_data"}
+         "verdict": "match" | "partial_match" | "memory_gap" |
+                    "memory_conflict" | "grounded_no_data" | "no_data"}
     ],
     "overall_verdict": str,
 }
@@ -124,6 +126,10 @@ Rules:
   from outside knowledge.
 - For each field, return: the value, a confidence label, and a short
   verbatim quote from the answer that supports it.
+- The quote must be one exact, contiguous substring of the answer. Never
+  combine separate passages, insert ellipses, remove citation markers, or
+  paraphrase. If no single verbatim substring supports the value, use value
+  "unknown" and an empty quote.
 - Confidence labels:
   - "stated" — answer directly and clearly gives this value
   - "hedged" — answer gives a value but with uncertainty language
@@ -155,13 +161,17 @@ if grounded.value == "unknown" and ungrounded.value == "unknown":
     verdict = "no_data"
 elif ungrounded.value == "unknown" and grounded.value != "unknown":
     verdict = "memory_gap"
+elif grounded.value == "unknown":
+    verdict = "grounded_no_data"
 elif ungrounded.value != grounded.value:
     verdict = "memory_conflict"
 else:
     verdict = "match"
 ```
 `overall_verdict` for a question = worst case across its fields, in the
-priority order: memory_conflict > memory_gap > no_data > match.
+priority order: memory_conflict > memory_gap > error > grounded_no_data >
+no_data > partial_match > match. Field-level pipeline errors are also counted
+separately in the report.
 
 ## Session plan (do NOT jump ahead — build in this order)
 

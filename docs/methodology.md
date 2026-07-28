@@ -82,12 +82,13 @@ template and fill in the question text and brand," not "invent a new field
 list from scratch."
 
 The second lever is a shared field registry: canonical field names
-(`hq_city`, `ceo_name`, `price_usd_per_month`, ...) defined once, each with
-its own normalization and comparison rule, the same way dates are normalized
-in one place today. This is what actually prevents drift at scale — without
-it, one question author writes `ceo` and another writes `ceo_name` for the
-same concept, and the two silently stop being comparable to each other in
-aggregate stats. The registry is what field templates would draw from.
+(`hq_city`, `ceo_name`, `monthly_month_to_month_price_usd`, ...) defined
+once, each with its own normalization and comparison rule, the same way
+dates are normalized in one place today. This is what actually prevents
+drift at scale — without it, one question author writes `ceo` and another
+writes `ceo_name` for the same concept, and the two silently stop being
+comparable to each other in aggregate stats. The registry is what field
+templates would draw from.
 
 The third lever — and the one that actually addresses the authoring-cost
 problem, not just the consistency problem — is LLM-assisted field proposals:
@@ -111,47 +112,42 @@ dates as `YYYY-MM-DD`, or `YYYY-MM` if the answer only gives a month/year.
 This is a prompt instruction, not an enforced one — there's no code-level
 validator confirming the model's output actually conforms to that format,
 so compliance depends entirely on the model following the instruction.
-That's the only normalization the pipeline performs — free-text fields like names
-or city names are extracted and compared exactly as they appear in the
-answer, with no case-folding, whitespace-trimming, or synonym handling.
-Dates were worth normalizing because they're a closed, well-understood
-format problem with one obvious canonical form; everything else was left
-alone rather than building a general-purpose fuzzy-matching layer for a
-much more open-ended problem (see Known Limitations below).
+The diff layer also recognizes compatible date precision: for example,
+`2025` and `2025-07-21` become `partial_match`, not a conflict. Dates that
+actually disagree still produce `memory_conflict`.
 
 ## What counts as a "match" for partial-agreement cases
 
-`differ.py`'s `_compare_values` does a literal Python string equality check
-between the two extracted values — nothing fuzzier. In practice:
+`differ.py` starts with literal equality, then applies a small allowlist of
+field-specific rules derived from observed false conflicts. In practice:
 
 - `"2015"` vs `"2015"` → `match`
 - `"Sam Altman"` vs `"Samuel Altman"` → `memory_conflict`, even though a
   human reader would call these the same fact
-- `"San Francisco"` vs `"San Francisco, California"` → `memory_conflict`,
-  for the same reason
+- `hq_city`: `"San Francisco"` vs `"San Francisco, California"` → `match`
+- a date: `"2025"` vs `"2025-07-21"` → `partial_match`
+- a monthly price: `"$20"` vs `"$20/month (month-to-month)..."` → `match`
+- `business_category`: `"fintech"` and `"financial technology"` → `match`
 
-This is a deliberate scope line, not an oversight. Approximate/fuzzy
-matching (edit distance, synonym lists, LLM-as-judge) is a genuinely
-open-ended problem, and a half-built version of it would introduce its own
-unaudited judgment calls on top of the ones the pipeline already makes.
-Rather than do that, the comparison stays dead simple, and evidence is
-split across two deliberately different outputs: `output/report.md` is a
-compact skim table (values, plus a hedge marker — see below), while
-`output/results.json` keeps the full `ExtractedFields` for both sides,
-quotes included, for every question. A reviewer who wants to check whether
-a `memory_conflict` is substantive or just a formatting difference goes to
-`results.json` for that field's quote; `report.md` isn't trying to be the
-audit trail itself, just the thing you scan first to know where to look.
+This remains a deliberate scope line: there is no generic edit-distance,
+synonym, or LLM-as-judge layer. Each non-exact rule is narrow, named in the
+JSON result through `comparison_method`, and covered by a regression test.
+Evidence is split across two deliberately different outputs:
+`output/report.md` is a compact skim table (values, plus a hedge marker —
+see below), while `output/results.json` keeps the full `ExtractedFields` for
+both sides, quotes and retrieved source snapshots included, for every
+question. A reviewer who wants to check whether a `memory_conflict` is
+substantive or just a formatting difference goes to `results.json` for that
+field's quote; `report.md` isn't trying to be the audit trail itself, just
+the thing you scan first to know where to look.
 
 One related case "match" does *not* protect against: if both sides extract
 a hedged, vague answer (e.g. "a well-known American AI company"), they
 compare as a clean `match` that is actually meaningless — neither side
 committed to a fact. `confidence` (`stated`/`hedged`/`unknown`) is preserved
-on every extracted field in `ExtractedFields`, but `differ.py`'s
-`field_diffs` don't currently carry it forward — so a report can't yet flag
-or exclude hedged matches from summary stats. That's a planned requirement
-for the Session 4 report, not a capability that exists today; it will need
-`diff_fields` to pass confidence through before the report can rely on it.
+on every extracted field in `ExtractedFields`; `differ.py` carries it into
+`field_diffs`, and the report separates `hedged_match` from meaningful
+matches.
 
 ## Known limitations
 
@@ -172,10 +168,10 @@ for the Session 4 report, not a capability that exists today; it will need
   pricing, product availability) likely to expose drift. Whatever "gap
   rate" a run produces describes this specific, small, adversarially
   selected set — it is not a claim about LLM memory accuracy in general.
-- **No fuzzy/semantic matching.** Covered above — only dates are
-  normalized; everything else is exact-string comparison, so some
-  `memory_conflict` results are really just formatting differences, not
-  substantive disagreements.
+- **No general fuzzy/semantic matching.** Covered above — a few demonstrated
+  fields have narrow comparison rules, but every other value still uses exact
+  equality. Some remaining `memory_conflict` results may therefore be
+  formatting differences rather than substantive disagreements.
 - **No inter-rater or human validation of the extractor's own accuracy.**
   The extractor's quote-verification check (`extraction_unverified`) catches
   a hallucinated value with no textual support at all, but it can't catch a
