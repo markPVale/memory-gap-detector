@@ -71,8 +71,19 @@ Each field gets one of:
 - **`hedged_match`** — same value, but the model hedged on at least one
   side ("I believe...", "as of my last update...") — a clean-looking match
   that isn't actually meaningful, since neither answer fully committed
+- **`partial_match`** — the raw values differ, but a narrow, named
+  comparator recognized them as the same underlying fact at different
+  precision (e.g. `"2025"` vs `"2025-07-21"` — a date given to different
+  granularity, not a disagreement). See `docs/methodology.md` for the full
+  list of field-specific comparators (dates, `hq_city`, monthly price,
+  `business_category`) — this is deliberately narrow, not general
+  fuzzy/semantic matching.
 - **`memory_gap`** — the model didn't know; the grounded answer did
-- **`memory_conflict`** — the two answers disagree
+- **`memory_conflict`** — the two answers substantively disagree
+- **`grounded_no_data`** — the model asserted a value, but the grounded
+  sources didn't confirm or deny it (`"Not found in sources"` territory).
+  Deliberately distinct from `memory_conflict`: the sources are silent,
+  not actively contradicting the model.
 - **`no_data`** — neither side knew
 - **`error`** (several distinct causes: `extraction_failed`,
   `extraction_unverified`, `missing_field`, `duplicate_field`,
@@ -90,36 +101,54 @@ From an actual run against the 15-question set:
 
 | Verdict | Count | % of total |
 |---|---|---|
-| Match | 6 | 40% |
+| Match | 10 | 67% |
 | Hedged Match | 0 | 0% |
+| Partial Match | 0 | 0% |
 | Memory Gap | 0 | 0% |
-| Memory Conflict | 7 | 47% |
+| Memory Conflict | 2 | 13% |
+| Grounded No Data | 1 | 7% |
 | No Data | 1 | 7% |
 | Questions With Errors | 1 | 7% |
+
+(A separate, earlier real run on the same question set landed closer to
+50/50 match vs. conflict before the field-specific comparators below
+existed — LLM output is non-deterministic across runs, and that's a
+documented limitation, not a discrepancy to paper over. See
+`docs/methodology.md`.)
 
 A couple of the more interesting rows:
 
 ```
-Who is the CEO of X (formerly Twitter)?
-  Ungrounded: ceo_name: Linda Yaccarino
-  Grounded:   ceo_name: unknown
-  Verdict:    memory_conflict
+Where is Anthropic headquartered?
+  Ungrounded: hq_city: San Francisco
+  Grounded:   hq_city: San Francisco, California (compared by city component)
+  Verdict:    match
 ```
-The grounded sources report Yaccarino stepped down and don't name a
-successor. The model answered confidently anyway — a stale reading
-presented with no hedge at all.
+Exact-string comparison used to call this a `memory_conflict` — same
+fact, different formatting. `differ.py` now recognizes `hq_city`
+specifically and compares just the city component, so a real comparator
+resolves this instead of a human having to eyeball it away.
 
 ```
-What was Profound's most recent funding round and valuation?
-  Ungrounded: round_name: Series A (hedged), valuation_usd: tens of
-              millions (hedged), date: 2024 (hedged)
-  Grounded:   round_name: Series C, valuation_usd: 1000000000,
-              date: 2026-02-24
-  Verdict:    memory_conflict
+What is Ramp's current valuation?
+  Ungrounded: valuation_usd: (extraction_failed), date: (extraction_failed)
+  Grounded:   valuation_usd: 44000000000, date: 2026-06
+  Verdict:    error
 ```
-Here the model *did* hedge on every field — and was still wrong on all
-three. The hedge signals the model knew its answer might be stale; the
-conflict shows it was.
+The extractor's response for the ungrounded side included explanatory
+prose before its JSON, so it failed to parse — caught, marked
+`extraction_failed`, and isolated to this one question rather than
+crashing the run or being silently miscounted as a real verdict.
+
+```
+Is Figma a publicly traded company?
+  Ungrounded: is_public: true, ipo_date: 2025
+  Grounded:   is_public: true, ipo_date: unknown (hedged)
+  Verdict:    grounded_no_data
+```
+`is_public` matched cleanly; `ipo_date` didn't come back from the
+grounded sources at all. `grounded_no_data` keeps that distinct from a
+real conflict — the sources are silent, not contradicting the model.
 
 ## Setup
 
@@ -151,9 +180,12 @@ Full detail in `docs/methodology.md` and `docs/failure_modes.md`. In brief:
   correct
 - 15 hand-picked, deliberately volatile questions — the "gap rate" this
   produces describes this specific set, not LLM memory in general
-- No fuzzy/semantic matching — only dates are normalized, so some
-  `memory_conflict` results are genuine wording differences ("San
-  Francisco" vs. "San Francisco, California"), not substantive disagreement
+- No general fuzzy/semantic matching — a small, named allowlist of
+  field-specific comparators (dates, `hq_city`, monthly price,
+  `business_category`) catches a few demonstrated false conflicts, but
+  everything else is still exact string equality, so some remaining
+  `memory_conflict` results are genuine wording differences (e.g. "Sam
+  Altman" vs. "Samuel Altman"), not substantive disagreement
 - No human validation of the extractor's own accuracy beyond the
   quote-verification check
 - One model, one run — no multi-model comparison in this version
@@ -175,6 +207,9 @@ docs/
   methodology.md                design rationale, known limitations
   failure_modes.md              the failure-mode checklist this pipeline
                                  was built to defend against
+tests/                          regression tests for differ.py's verdict
+                                 rules, grounded.py's cache migration, and
+                                 pipeline.py's field/summary reporting
 ```
 
 ## License
