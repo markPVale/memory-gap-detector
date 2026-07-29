@@ -7,9 +7,14 @@ field name, value, confidence, and a verbatim quote supporting it.
 """
 
 import json
+import re
 from src.llm_client import get_completion, DEFAULT_MODEL  # your plain completion function
 
 EXTRACTOR_PROMPT_PATH = "prompts/extractor_system.txt"
+
+_CODE_FENCE_PATTERN = re.compile(
+    r"```\s*(?:json)?\s*\n(.*?)\n?```", re.DOTALL | re.IGNORECASE
+)
 
 
 def extract_fields(
@@ -113,13 +118,28 @@ def _verify_quote(quote: str, answer_text: str) -> bool:
 
 
 def _strip_code_fence(text: str) -> str:
-    """Remove one complete outer Markdown code fence from an LLM response."""
+    """Extract the JSON body from a Markdown code fence, tolerating prose
+    the model added before/after it (e.g. "I don't have the exact date, so
+    I'll mark it unknown.\n\n```json\n{...}\n```" — a real captured
+    extractor response that used to fail here: the old version required
+    the ENTIRE trimmed response to start and end with the fence, so any
+    surrounding prose meant it fell through unchanged and failed to
+    parse as JSON, marked extraction_failed even though a single
+    well-formed JSON block was right there).
+
+    If the response contains no candidate JSON fence at all, return it
+    unchanged (the normal "bare JSON" case the prompt asks for). If it
+    contains more than one candidate (a fence with no language tag, or
+    "json"/"JSON"/etc.), refuse to guess which one is the real answer —
+    return the text unchanged so it fails to parse as JSON and surfaces as
+    extraction_failed, rather than silently picking the wrong block. A
+    fence tagged as something else entirely (e.g. ```python) isn't a JSON
+    candidate and doesn't count against this — only ambiguity between
+    plausible JSON blocks matters here, not the mere presence of other
+    fenced content in the response.
+    """
     stripped = text.strip()
-    if not stripped.startswith("```") or not stripped.endswith("```"):
-        return stripped
-
-    lines = stripped.splitlines()
-    if len(lines) < 3 or lines[0] not in ("```", "```json") or lines[-1] != "```":
-        return stripped
-
-    return "\n".join(lines[1:-1]).strip()
+    matches = _CODE_FENCE_PATTERN.findall(stripped)
+    if len(matches) == 1:
+        return matches[0].strip()
+    return stripped
