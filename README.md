@@ -2,7 +2,7 @@
 
 ## Why This Matters
 
-A model's parametric memory is a sensor — one that can silently return a
+A model's parametric memory is a sensor, one that can silently return a
 stale, confident-sounding reading instead of flagging that it might be
 wrong. Ask an LLM who a company's CEO is, or what a product costs, and it
 will answer fluently whether or not its training data is still current. It
@@ -12,15 +12,15 @@ actually is.
 
 That's the same failure mode a physical sensor has when it keeps reporting
 its last known value instead of failing loudly. The fix is the same
-discipline in both cases: never trust a single reading at face value — get
+discipline in both cases: never trust a single reading at face value; get
 a second, independently-sourced reading, and treat any disagreement between
 them as a signal worth investigating rather than something to average away
 or paper over.
 
 This tool applies that discipline to an LLM's own memory. For a set of
 questions about facts that change over time (leadership, pricing, funding,
-product availability), it asks the model twice — once from memory alone,
-once constrained to current web sources — and diffs the two answers,
+product availability), it asks the model twice: once from memory alone,
+once constrained to current web sources. It then diffs the two answers,
 field by field. A disagreement isn't just "the model was wrong"; it's
 measured, classified, and traced back to the exact source text on both
 sides.
@@ -58,7 +58,7 @@ Question
 ```
 
 The grounded answer is deliberately two separate API calls (search, then a
-constrained completion), not one tool-augmented call — see
+constrained completion), not one tool-augmented call. See
 `docs/methodology.md` for why that distinction matters to the tool's actual
 claim: a divergence has to be attributable to the model's memory, not to
 synthesis variance between two different call styles.
@@ -67,31 +67,31 @@ synthesis variance between two different call styles.
 
 Each field gets one of:
 
-- **`match`** — same value, both sides
-- **`hedged_match`** — same value, but the model hedged on at least one
-  side ("I believe...", "as of my last update...") — a clean-looking match
-  that isn't actually meaningful, since neither answer fully committed
-- **`partial_match`** — the raw values differ, but a narrow, named
+- **`match`**: same value, both sides
+- **`hedged_match`**: same value, but the model hedged on at least one
+  side ("I believe...", "as of my last update..."). This is a clean-looking
+  match that isn't actually meaningful, since neither answer fully committed
+- **`partial_match`**: the raw values differ, but a narrow, named
   comparator recognized them as the same underlying fact at different
-  precision (e.g. `"2025"` vs `"2025-07-21"` — a date given to different
+  precision (e.g. `"2025"` vs `"2025-07-21"`, a date given to different
   granularity, not a disagreement). See `docs/methodology.md` for the full
   list of field-specific comparators (dates, `hq_city`, monthly price,
-  `business_category`) — this is deliberately narrow, not general
+  `business_category`). This is deliberately narrow, not general
   fuzzy/semantic matching.
-- **`memory_gap`** — the model didn't know; the grounded answer did
-- **`memory_conflict`** — the two answers substantively disagree
-- **`grounded_no_data`** — the model asserted a value, but the grounded
+- **`memory_gap`**: the model didn't know; the grounded answer did
+- **`memory_conflict`**: the two answers substantively disagree
+- **`grounded_no_data`**: the model asserted a value, but the grounded
   sources didn't confirm or deny it (`"Not found in sources"` territory).
   Deliberately distinct from `memory_conflict`: the sources are silent,
   not actively contradicting the model.
-- **`no_data`** — neither side knew
+- **`no_data`**: neither side knew
 - **`error`** (several distinct causes: `extraction_failed`,
   `extraction_unverified`, `missing_field`, `duplicate_field`,
-  `malformed_field`) — something in the pipeline itself broke on this
+  `malformed_field`): something in the pipeline itself broke on this
   field. Never folded into `no_data`/`match`, and never hidden behind a
   question's overall verdict even if another field on the same question
-  had a real memory_conflict — see `docs/failure_modes.md`.
-- **`call_failed`** — an entire ungrounded/grounded/extraction call raised
+  had a real memory_conflict. See `docs/failure_modes.md`.
+- **`call_failed`**: an entire ungrounded/grounded/extraction call raised
   (API error, timeout, empty response). One bad question doesn't take
   down the rest of the run.
 
@@ -112,7 +112,7 @@ From an actual run against the 15-question set:
 
 (A separate, earlier real run on the same question set landed closer to
 50/50 match vs. conflict before the field-specific comparators below
-existed — LLM output is non-deterministic across runs, and that's a
+existed. LLM output is non-deterministic across runs, and that's a
 documented limitation, not a discrepancy to paper over. See
 `docs/methodology.md`.)
 
@@ -124,7 +124,7 @@ Where is Anthropic headquartered?
   Grounded:   hq_city: San Francisco, California (compared by city component)
   Verdict:    match
 ```
-Exact-string comparison used to call this a `memory_conflict` — same
+Exact-string comparison used to call this a `memory_conflict` for the same
 fact, different formatting. `differ.py` now recognizes `hq_city`
 specifically and compares just the city component, so a real comparator
 resolves this instead of a human having to eyeball it away.
@@ -136,7 +136,7 @@ What is Ramp's current valuation?
   Verdict:    error
 ```
 The extractor's response for the ungrounded side included explanatory
-prose before its JSON, so it failed to parse — caught, marked
+prose before its JSON, so it failed to parse. It was caught, marked
 `extraction_failed`, and isolated to this one question rather than
 crashing the run or being silently miscounted as a real verdict.
 
@@ -148,7 +148,7 @@ Is Figma a publicly traded company?
 ```
 `is_public` matched cleanly; `ipo_date` didn't come back from the
 grounded sources at all. `grounded_no_data` keeps that distinct from a
-real conflict — the sources are silent, not contradicting the model.
+real conflict because the sources are silent, not contradicting the model.
 
 ## Setup
 
@@ -160,7 +160,7 @@ cp .env.example .env   # fill in ANTHROPIC_API_KEY and TAVILY_API_KEY
 python -m src.pipeline
 ```
 
-Output: `output/results.json` (full run detail — raw answers, extracted
+Output: `output/results.json` (full run detail: raw answers, extracted
 fields with quotes, every field diff, auditable back to source text) and
 `output/report.md` (the human-readable summary shown above). Both are
 gitignored, since they're a single run's output, not the deliverable
@@ -174,13 +174,13 @@ doesn't re-spend API calls on already-answered questions.
 
 Full detail in `docs/methodology.md` and `docs/failure_modes.md`. In brief:
 
-- Single run, no repeats — one observed gap per question, not a stable rate
-- No independent ground truth — the diff compares the two answers to each
+- Single run, no repeats: one observed gap per question, not a stable rate
+- No independent ground truth: the diff compares the two answers to each
   other, never verifies the grounded answer (or its sources) is itself
   correct
-- 15 hand-picked, deliberately volatile questions — the "gap rate" this
+- 15 hand-picked, deliberately volatile questions: the "gap rate" this
   produces describes this specific set, not LLM memory in general
-- No general fuzzy/semantic matching — a small, named allowlist of
+- No general fuzzy/semantic matching: a small, named allowlist of
   field-specific comparators (dates, `hq_city`, monthly price,
   `business_category`) catches a few demonstrated false conflicts, but
   everything else is still exact string equality, so some remaining
@@ -188,7 +188,7 @@ Full detail in `docs/methodology.md` and `docs/failure_modes.md`. In brief:
   Altman" vs. "Samuel Altman"), not substantive disagreement
 - No human validation of the extractor's own accuracy beyond the
   quote-verification check
-- One model, one run — no multi-model comparison in this version
+- One model, one run: no multi-model comparison in this version
 
 ## Repository Structure
 
