@@ -19,12 +19,43 @@ Rules:
 - Normalize dates to YYYY-MM-DD or YYYY-MM if only month/year is given.
 - If a field doesn't apply to this answer, still include it with
   value "unknown" and an empty quote.
+- For each field, also return "temporal_status" — whether the extracted
+  value is still current, according to the answer text itself:
+  - "current" — the answer treats the value as true now, or says nothing
+    that suggests otherwise. This is the default for most fields.
+  - "former" — the answer explicitly says the value no longer holds (e.g.
+    "stepped down," "resigned," "no longer," "was replaced by," "as of
+    [past date] this changed"). Only use "former" when the answer text
+    itself says so — never because you personally know something changed.
+    When marking a field "former," still extract the last value the answer
+    named for it — do not fall back to value "unknown" just because no
+    replacement is named. "unknown" is reserved for when the answer gives
+    no candidate value at all for this field, current or former.
+    If the answer names both a former value and its current replacement,
+    extract the current replacement with temporal_status "current". Only
+    return the former candidate when no current replacement is named.
+  - "not_applicable" — the field records a fact tied to a specific past
+    event that cannot later be superseded (e.g. a founding date, an IPO
+    date). Ongoing facts like a headquarters city or a price CAN become
+    outdated and must use "current"/"former" like any other field, not
+    "not_applicable" — mark one of those "former" only if the answer text
+    itself says it changed (e.g. "the company relocated its headquarters
+    from X to Y").
+- When temporal_status is "former", also return "temporal_quote": a second
+  exact, contiguous verbatim substring of the answer — separate from
+  "quote" — that supports the claim the value is no longer current. It
+  follows the same verbatim rules as "quote" (no combining passages, no
+  ellipses, no paraphrase). When temporal_status is "current" or
+  "not_applicable", set "temporal_quote" to an empty string.
 - Output valid JSON only. No prose before or after.
 
 OUTPUT FORMAT:
 {
   "fields": [
     {"field": "<name>", "value": "<value or unknown>",
-     "confidence": "stated|hedged|unknown", "quote": "<verbatim snippet>"}
+     "confidence": "stated|hedged|unknown",
+     "temporal_status": "current|former|not_applicable",
+     "quote": "<verbatim snippet>",
+     "temporal_quote": "<verbatim snippet, empty unless temporal_status is \"former\">"}
   ]
 }

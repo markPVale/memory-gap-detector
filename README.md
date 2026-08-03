@@ -78,19 +78,31 @@ Each field gets one of:
   list of field-specific comparators (dates, `hq_city`, monthly price,
   `business_category`). This is deliberately narrow, not general
   fuzzy/semantic matching.
-- **`memory_gap`**: the model didn't know; the grounded answer did
-- **`memory_conflict`**: the two answers substantively disagree
-- **`grounded_no_data`**: the model asserted a value, but the grounded
-  sources didn't confirm or deny it (`"Not found in sources"` territory).
-  Deliberately distinct from `memory_conflict`: the sources are silent,
-  not actively contradicting the model.
-- **`no_data`**: neither side knew
+- **`memory_gap`**: the model did not provide a current value; the grounded
+  answer did
+- **`memory_conflict`**: the two answers substantively disagree. This also
+  fires when the raw values match but one side explicitly says the value
+  is no longer current and the other doesn't (e.g. both name the same
+  person as CEO, but only one side knows they've since stepped down). A
+  stale belief hiding behind an identical-looking string still counts as a
+  conflict; the check works in either direction. See `docs/methodology.md`.
+  Otherwise, a value marked `former` is evidence about an outdated
+  candidate, not an answer to a current-fact question. Two sides that only
+  name former values produce `no_data`; a former memory value against a
+  current grounded value produces `memory_gap`.
+- **`grounded_no_data`**: the model asserted a current value, but the
+  grounded sources did not provide one (`"Not found in sources"` territory,
+  or only an unrelated former value). Deliberately distinct from
+  `memory_conflict`: the sources are silent about the model's candidate,
+  not actively contradicting it.
+- **`no_data`**: neither side supplied a current value
 - **`error`** (several distinct causes: `extraction_failed`,
   `extraction_unverified`, `missing_field`, `duplicate_field`,
-  `malformed_field`): something in the pipeline itself broke on this
-  field. Never folded into `no_data`/`match`, and never hidden behind a
-  question's overall verdict even if another field on the same question
-  had a real memory_conflict. See `docs/failure_modes.md`.
+  `malformed_field`, `invalid_temporal_status`,
+  `inconsistent_temporal_extraction`): something in the pipeline itself
+  broke on this field. Never folded into `no_data`/`match`, and never
+  hidden behind a question's overall verdict even if another field on the
+  same question had a real memory_conflict. See `docs/failure_modes.md`.
 - **`call_failed`**: an entire ungrounded/grounded/extraction call raised
   (API error, timeout, empty response). One bad question doesn't take
   down the rest of the run.

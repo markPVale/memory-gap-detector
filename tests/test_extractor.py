@@ -100,6 +100,60 @@ class ExtractFieldsProseTolerantTests(unittest.TestCase):
         valuation_field = next(f for f in result["fields"] if f["field"] == "valuation_usd")
         self.assertEqual(valuation_field["value"], "8,100,000,000")
 
+    def test_temporal_status_with_verified_quote_passes_through_unmodified(self):
+        # extract_fields() doesn't rewrite temporal_status or value, but it
+        # does verify "temporal_quote" the same way it verifies "quote", so
+        # this response supplies a real substring of the answer to support
+        # the "former" claim specifically, not just the value itself.
+        question = {
+            "id": "leadership_x_ceo",
+            "question": "Who is the CEO of X?",
+            "field_list": ["ceo_name"],
+        }
+        answer_text = "Linda Yaccarino was CEO, but she stepped down in July 2025."
+        response = (
+            '```json\n'
+            '{"fields": [{"field": "ceo_name", "value": "Linda Yaccarino", '
+            '"confidence": "stated", "temporal_status": "former", '
+            '"quote": "Linda Yaccarino was CEO", '
+            '"temporal_quote": "she stepped down in July 2025"}]}\n'
+            '```'
+        )
+        with patch("src.extractor.get_completion", return_value=response):
+            result = extract_fields(question, answer_text, "grounded")
+
+        extracted_field = result["fields"][0]
+        self.assertEqual(extracted_field["temporal_status"], "former")
+        self.assertNotIn("extraction_status", extracted_field)
+
+    def test_former_status_without_a_supporting_temporal_quote_is_unverified(self):
+        # The case a reviewer caught: a "former" label backed only by the
+        # value's own quote (which says nothing about currency on its own)
+        # must not be trusted at face value — a hallucinated temporal claim
+        # would otherwise manufacture a false memory_conflict downstream,
+        # the same failure mode _verify_quote already guards against for
+        # "value".
+        question = {
+            "id": "leadership_x_ceo",
+            "question": "Who is the CEO of X?",
+            "field_list": ["ceo_name"],
+        }
+        answer_text = "Linda Yaccarino is the CEO of X."
+        response = (
+            '```json\n'
+            '{"fields": [{"field": "ceo_name", "value": "Linda Yaccarino", '
+            '"confidence": "stated", "temporal_status": "former", '
+            '"quote": "Linda Yaccarino is the CEO of X", '
+            '"temporal_quote": ""}]}\n'
+            '```'
+        )
+        with patch("src.extractor.get_completion", return_value=response):
+            result = extract_fields(question, answer_text, "grounded")
+
+        self.assertEqual(
+            result["fields"][0]["extraction_status"], "extraction_unverified"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

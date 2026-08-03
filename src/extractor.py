@@ -3,7 +3,16 @@ extractor.py — pulls structured facts out of a free-text LLM answer.
 
 Uses the extractor prompt in prompts/extractor_system.txt (see CLAUDE.md
 for the exact prompt text) to ask an LLM to return structured JSON:
-field name, value, confidence, and a verbatim quote supporting it.
+field name, value, confidence, temporal_status, and a verbatim quote
+supporting it. temporal_status ("current"/"former"/"not_applicable") is
+NOT validated here — differ.py owns that check (see its VALID_TEMPORAL_
+STATUSES and the "invalid_temporal_status"/"inconsistent_temporal_
+extraction" error types), the same way it already owns validating that
+"value" is a string. This file's only temporal-specific responsibility is
+verifying "temporal_quote" the same way it already verifies "quote": a
+"former" claim with no verbatim textual support is exactly as untrustworthy
+as a hallucinated value, so it gets the same extraction_unverified
+treatment, not a silent pass.
 """
 
 import json
@@ -75,9 +84,23 @@ def extract_fields(
     # 4. Verify the model's evidence rather than trusting a plausible-looking
     # quote. Keep its value for auditability, but differ.py must exclude fields
     # marked extraction_unverified from match/gap/conflict decisions.
+    #
+    # A "former" temporal_status gets the same treatment via "temporal_quote":
+    # a claim that a value is no longer current is itself a claim that needs
+    # textual support, not just the value's own quote (that quote only proves
+    # the VALUE was said, not that it was said to be outdated).
     for field in extracted["fields"]:
         quote = field.get("quote")
-        if not isinstance(quote, str) or not _verify_quote(quote, answer_text):
+        quote_verified = isinstance(quote, str) and _verify_quote(quote, answer_text)
+
+        temporal_quote_verified = True
+        if field.get("temporal_status") == "former":
+            temporal_quote = field.get("temporal_quote")
+            temporal_quote_verified = isinstance(temporal_quote, str) and bool(
+                temporal_quote
+            ) and _verify_quote(temporal_quote, answer_text)
+
+        if not quote_verified or not temporal_quote_verified:
             field["extraction_status"] = "extraction_unverified"
 
     # 5. Stamp the extraction with enough context for the diffing stage to

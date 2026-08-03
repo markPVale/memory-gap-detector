@@ -149,6 +149,60 @@ on every extracted field in `ExtractedFields`; `differ.py` carries it into
 `field_diffs`, and the report separates `hedged_match` from meaningful
 matches.
 
+A second case "match" used to *not* protect against, found in the first
+real run: `leadership_x_ceo` asked who runs X. The ungrounded answer named
+Linda Yaccarino as the current CEO; the grounded sources named the same
+person, but as someone who had explicitly stepped down. Because the two
+extracted strings were identical, this compared as a clean `match` — an
+actively stale belief disguised as agreement.
+
+The extractor now returns `temporal_status` (`current`/`former`/
+`not_applicable`) per field, based only on what the answer text itself
+says, never the extractor's own knowledge. `differ.py` checks this before
+the equality check: if one side calls the same candidate current and the
+other calls it `former`, the verdict is `memory_conflict` in either
+direction. In every other case, a former candidate is treated as unavailable
+for answering the current-fact question, and the ordinary comparison runs
+on the effective values. Thus two sides that only name former values produce
+`no_data`; a former memory value against a current grounded value produces a
+`memory_gap`; and a current memory value against an unrelated former
+grounded value produces `grounded_no_data`. Both sides' `temporal_status`
+are carried into `field_diffs` for auditability, and the report flags either
+side inline the same way it flags `comparison_method` and hedged matches.
+
+Three defenses close the gaps a first pass of this feature left open,
+caught on review before this was committed:
+
+- **`temporal_status` is validated, not trusted.** A missing or garbled
+  value (`differ.py`'s `VALID_TEMPORAL_STATUSES`) can't be allowed to
+  silently default to "no signal" — that would recreate the exact false
+  `match` this feature exists to close, just through a different door. It
+  now surfaces as its own visible `invalid_temporal_status` error instead.
+- **`value: "unknown"` paired with `temporal_status: "former"` is rejected
+  as self-contradictory** (`inconsistent_temporal_extraction`), not folded
+  into `grounded_no_data`. "Former" with no named value would silently
+  discard the one thing this feature is meant to preserve: that a claim was
+  actively contradicted, not just unconfirmed. The prompt also now requires
+  the extractor to keep naming the last-known value whenever it marks
+  something `former`, rather than falling back to `unknown` just because no
+  replacement is named — `unknown` is reserved strictly for "no candidate
+  value at all."
+- **The "former" claim needs its own verified evidence.** `quote` proves
+  the *value* was stated, not that it was stated to be outdated. The
+  extractor now also returns `temporal_quote` — a second verbatim substring
+  specifically supporting the "no longer current" claim — verified the same
+  way `quote` already is. An unsupported `former` label (no `temporal_quote`,
+  or one that isn't a real substring of the answer) marks the field
+  `extraction_unverified`, the same treatment as a hallucinated value,
+  rather than being trusted at face value.
+
+`not_applicable` is scoped narrowly, to facts tied to a specific past event
+that cannot later be superseded (a founding date, an IPO date — the same
+fields `differ.py` already treats specially as `DATE_FIELDS`). A
+headquarters city or a price can, in principle, become outdated too, so
+they default to `current`/`former` like any other field rather than being
+exempted from the check.
+
 ## Known limitations
 
 - **Single run, no repeats.** Both the ungrounded and grounded calls are

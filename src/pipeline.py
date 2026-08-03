@@ -365,6 +365,7 @@ def _format_field_cell(field_diffs: list[dict], value_key: str) -> str:
         return "*(no field data)*"
 
     confidence_key = value_key.replace("_value", "_confidence")
+    temporal_status_key = value_key.replace("_value", "_temporal_status")
     lines = []
     for field_diff in field_diffs:
         value = field_diff.get(value_key)
@@ -374,6 +375,11 @@ def _format_field_cell(field_diffs: list[dict], value_key: str) -> str:
         if value_key == "grounded_value" and field_diff.get("comparison_method"):
             method = field_diff["comparison_method"].replace("_", " ")
             display_value += f" *(compared by {method})*"
+        if field_diff.get(temporal_status_key) == "former":
+            if value_key == "grounded_value":
+                display_value += " *(sources say this is no longer current)*"
+            else:
+                display_value += " *(memory answer says this is no longer current)*"
         lines.append(f"{_escape_cell(field_diff['field'])}: {display_value}")
     return "<br>".join(lines)
 
